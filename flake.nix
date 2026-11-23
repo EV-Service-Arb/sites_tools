@@ -21,6 +21,8 @@
           # `node:sqlite` without a flag needs >= 22.13 (the lead store); the brands' node
           js = v_flakes.js { inherit pkgs; packages = [ "ts/*" ]; rootDir = ./.; node = pkgs.nodejs_22; };
 
+          oldestSupportedVersion = "nightly-2026-06-29";
+
           github = v_flakes.github {
             inherit pkgs pname;
             inherit js;
@@ -60,7 +62,7 @@
           readme = v_flakes.readme-fw {
             inherit pkgs pname;
             defaults = true;
-            lastSupportedVersion = "nightly-1.92";
+            inherit oldestSupportedVersion;
             rootDir = ./.;
             badges = [ "msrv" ];
           };

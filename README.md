@@ -1,5 +1,5 @@
 # sites_tools
-![Minimum Supported Rust Version](https://img.shields.io/badge/nightly-1.92+-ab6000.svg)
+![Minimum Supported Rust Version](https://img.shields.io/badge/nightly-2026--06--29+-ab6000.svg)
 
 Service-Arb's landing machinery: `@evinvest/sites-tools` (the TypeScript a brand's
 Next site is built from) and `lib.mkLanding`, the flake
@@ -33,7 +33,7 @@ See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 <br>
 
-<sup>Links for devs:</sup>
+#### Dev links
 - <sup><a href="./docs/ARCHITECTURE.md">architecture</a></sup>
 - <sup><a href="https://github.com/EV-Main/.github/blob/main/code/STYLE.md">style</a></sup>
 - <sup><a href="https://github.com/EV-Main/.github/tree/main/code/conventions">conventions</a></sup>
