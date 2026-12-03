@@ -20,6 +20,13 @@
           e2ePort = "59089";
           # sites_panel's live data and the conductor's lead ingest, addressed by devops.
           connected = true;
+          # every key of its k8s Secret the server reads
+          secretEnv = {
+            LEAD_WEBHOOK_KEY_ID = "required";
+            LEAD_WEBHOOK_SECRET = "required";
+            SMTP_URL = "optional";
+            SMS_TOKEN = "optional";
+          };
           buildFiles = [
             "package.json"
             "package-lock.json"

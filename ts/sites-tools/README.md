@@ -80,10 +80,13 @@ landing = sites_tools.lib.mkLanding {
   brand against an unpublished sites-tools; the self-check vendors one package
   whose `resolved` 404s.
 - `connected = true` adds `consumes = { SITES_PANEL_INTERNAL_URL =
-  "sites_panel.internal"; LEAD_WEBHOOK_URL = "panel.ingest"; }` to each
+  "sites_panel.internal"; LEAD_WEBHOOK_URL = "site_conductor.ingest"; }` to each
   container's contract; devops derives both URLs (and the network policies)
   from it. `prodEnv` may carry neither, nor `LOCATIONS_API_URL`: evaluation
   fails.
+- `secretEnv`, which every landing states: each key of its k8s Secret the server
+  reads, `"required"` or `"optional"`; a connected landing's `LEAD_WEBHOOK_KEY_ID`
+  and `LEAD_WEBHOOK_SECRET` are required.
 - `container`: the OCI image on node-slim, `prodEnv` baked in.
 - `checks.bundle-budget`: `sites-tools-size` on the Nix build.
 

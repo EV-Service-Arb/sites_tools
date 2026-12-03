@@ -87,6 +87,7 @@
             sitePort = "59099";
             e2ePort = "59098"; # it has no e2e
             connected = true;
+            secretEnv = { LEAD_WEBHOOK_KEY_ID = "required"; LEAD_WEBHOOK_SECRET = "required"; };
             buildFiles = [ "package.json" "package-lock.json" "build.mjs" ];
             requiredFiles = [ "assets/fonts/Display.ttf" ];
             prodEnv = {

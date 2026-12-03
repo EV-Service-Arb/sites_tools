@@ -8,6 +8,7 @@
 #     inherit pkgs v_flakes;
 #     root = ./.;
 #     pname = "vifnet"; sitePort = "59082"; e2ePort = "52827"; connected = true;
+#     secretEnv = { LEAD_WEBHOOK_KEY_ID = "required"; LEAD_WEBHOOK_SECRET = "required"; SMTP_URL = "optional"; };
 #     buildFiles = [ "package.json" "package-lock.json" "app" "src" "assets"
 #                    "next.config.ts" "tsconfig.json" "postcss.config.mjs"
 #                    "proxy.ts" "instrumentation.ts" ];
@@ -32,6 +33,10 @@
 , # Whether the landing reads sites_panel's live data and posts leads to the
   # conductor. devops derives both addresses from the contract's `consumes`.
   connected
+, # Every key of its k8s Secret the server reads, { <KEY> = "required" | "optional"; } (v_flakes
+  # container's `secretEnv`). A connected landing's LEAD_WEBHOOK_KEY_ID and LEAD_WEBHOOK_SECRET are
+  # required: devops sets LEAD_WEBHOOK_URL, and the server refuses to start with it alone.
+  secretEnv
 , # Secret-free prod env baked into the image (deploy/config.nix).
   prodEnv ? { }
 , v_flakes
@@ -89,7 +94,7 @@ let
   # ── addresses: derived by devops, never typed ──────────────────────────
   consumes = lib.optionalAttrs connected {
     SITES_PANEL_INTERNAL_URL = "sites_panel.internal";
-    LEAD_WEBHOOK_URL = "panel.ingest";
+    LEAD_WEBHOOK_URL = "site_conductor.ingest";
   };
   typedAddresses = lib.intersectLists [ "LOCATIONS_API_URL" "SITES_PANEL_INTERNAL_URL" "LEAD_WEBHOOK_URL" ] (builtins.attrNames prodEnv);
   addressesOk =
@@ -189,10 +194,10 @@ let
   # ── the image ──────────────────────────────────────────────────────────
   dataDir = if mounts == [ ] then "/tmp" else builtins.head mounts;
   containerStd = v_flakes.container.implement {
-    inherit pkgs pname;
+    inherit pkgs;
     containers."" = {
       port = lib.toInt sitePort;
-      inherit mounts criticality;
+      inherit mounts criticality secretEnv;
       sqlite = lib.optional (prodEnv ? LEADS_DB_PATH) prodEnv.LEADS_DB_PATH; # sites-tools' lead store; LEADS_DB_URL is remote
       healthPath = "/health";
       entrypoint = [
@@ -284,7 +289,7 @@ let
     runtimeInputs = [ pkgs.git pkgs.coreutils pkgs.curl pkgs.gnused pkgs.findutils pkgs.jq ];
     runtimeEnv = {
       SMOKE_IMAGE_ATTR = containerAttr;
-      SMOKE_IMAGE_NAME = "${pname}:latest";
+      SMOKE_IMAGE_NAME = "container:latest";
       SMOKE_PORT = sitePort;
       SMOKE_HOST = smoke.host or "";
       SMOKE_PAGE = smoke.page or "/fr";
@@ -325,7 +330,7 @@ assert addressesOk;
     default = site;
     inherit site;
   }
-  // containerStd.packages // { container = containerStd.packages."${pname}-container"; };
+  // containerStd.packages;
 
   # After `implement`, which rejects keys it does not know.
   containers = lib.mapAttrs (_: c: c // { contract = c.contract // lib.optionalAttrs connected { inherit consumes; }; }) containerStd.containers;
