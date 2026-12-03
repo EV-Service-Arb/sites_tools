@@ -94,7 +94,7 @@ let
   # ── addresses: derived by devops, never typed ──────────────────────────
   consumes = lib.optionalAttrs connected {
     SITES_PANEL_INTERNAL_URL = "sites_panel.internal";
-    LEAD_WEBHOOK_URL = "site_conductor.ingest";
+    LEAD_WEBHOOK_URL = "conductor.ingest";
   };
   typedAddresses = lib.intersectLists [ "LOCATIONS_API_URL" "SITES_PANEL_INTERNAL_URL" "LEAD_WEBHOOK_URL" ] (builtins.attrNames prodEnv);
   addressesOk =

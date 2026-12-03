@@ -1,6 +1,6 @@
 /**
  * The review kit's offer as the conductor answers it (`GET /api/kit/v1/offer`), checked, and the
- * link a tap opens per OS (site_conductor `docs/review_kit.typ` §2).
+ * link a tap opens per OS (conductor `docs/review_kit.typ` §2).
  */
 export type KitTarget = "google" | "drafts" | "one_tap";
 export type KitOs = "android" | "ios" | "other";
