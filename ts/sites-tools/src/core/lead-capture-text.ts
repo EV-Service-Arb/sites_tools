@@ -163,6 +163,46 @@ export interface LeadCaptureFlowText {
   stepBack: string;
   /** `layout="steps"`: on to the next screen, from a field that is typed (the postcode). */
   stepNext: string;
+  /** A native slot (`slots`): heads the days. */
+  slotWhen: string;
+  /** Beside it: `{city}` the calendar's zone by its city, `{duration}` how long a visit is. */
+  slotZone: string;
+  /** Under a day of the strip: `{n}` starts free. */
+  slotFree: string;
+  /** Under a day with none. */
+  slotFull: string;
+  /** Heads a day's times: `{day}` the date in full, `{n}` starts free. */
+  slotDay: string;
+  /** A start in words: `{day}` the weekday and date, `{time}` the clock. */
+  slotAt: string;
+  /** The panel gave the start to another: `{slot}` it. */
+  slotTaken: string;
+  /** Under it: `{slot}` the nearest free one after it. */
+  slotTakenNearest: string;
+  /** A start refused, which one not known (the plain post came back). */
+  slotTakenGeneric: string;
+  /** The slot screen's button: `{slot}` the start chosen. */
+  slotNext: string;
+  /** The submit of a native booking: `{slot}` the start. */
+  nativeSubmit: string;
+  /** The same with a deposit: `{amount}` it. */
+  nativePay: string;
+  /** Heads the deposit: `{amount}` it. */
+  depositTitle: string;
+  /** What is left to pay on the day, beside the price less the deposit (a priced need only). */
+  depositRest: string;
+  /** How long the slot is kept while the visitor pays. */
+  depositHold: string;
+  /** Under the submit: who takes the card. */
+  depositVia: string;
+  /** A native slot given: the heading. */
+  bookedTitle: string;
+  /** Under the slot: what happens next. */
+  bookedLede: string;
+  /** Before the number to change or cancel by. */
+  bookedChange: string;
+  /** The request is in, the panel's word on the slot not yet: the call confirms it. `{slot}` the start asked. */
+  bookedPending: string;
 }
 
 const FR_FLOW: LeadCaptureFlowText = {
@@ -204,6 +244,26 @@ const FR_FLOW: LeadCaptureFlowText = {
   stepProgressOpen: "Étape {n}",
   stepBack: "Retour",
   stepNext: "Continuer",
+  slotWhen: "Quand ?",
+  slotZone: "heure de {city} · rendez-vous de {duration}",
+  slotFree: "{n} libres",
+  slotFull: "complet",
+  slotDay: "{day} · {n} créneaux libres",
+  slotAt: "{day} à {time}",
+  slotTaken: "{slot} vient d’être réservé.",
+  slotTakenNearest: "Choisissez un autre créneau : le plus proche est {slot}. Vos coordonnées sont gardées.",
+  slotTakenGeneric: "Ce créneau vient d’être réservé. Choisissez-en un autre : vos coordonnées sont gardées.",
+  slotNext: "Continuer · {slot}",
+  nativeSubmit: "Réserver · {slot}",
+  nativePay: "Payer {amount} et réserver",
+  depositTitle: "Acompte {amount} par carte · déduit du prix",
+  depositRest: "Reste sur place",
+  depositHold: "Votre créneau est gardé 15 min pendant le paiement.",
+  depositVia: "Paiement par carte via Stripe",
+  bookedTitle: "C’est réservé.",
+  bookedLede: "Nous vous appelons avant de venir.",
+  bookedChange: "Modifier ou annuler :",
+  bookedPending: "Demande reçue pour {slot} : nous vous appelons pour confirmer le créneau.",
 };
 
 const EN_FLOW: LeadCaptureFlowText = {
@@ -245,6 +305,26 @@ const EN_FLOW: LeadCaptureFlowText = {
   stepProgressOpen: "Step {n}",
   stepBack: "Back",
   stepNext: "Continue",
+  slotWhen: "When?",
+  slotZone: "{city} time · {duration} visit",
+  slotFree: "{n} free",
+  slotFull: "full",
+  slotDay: "{day} · {n} slots free",
+  slotAt: "{day} at {time}",
+  slotTaken: "{slot} was just booked.",
+  slotTakenNearest: "Pick another slot: the nearest is {slot}. Your details are kept.",
+  slotTakenGeneric: "That slot was just booked. Pick another: your details are kept.",
+  slotNext: "Continue · {slot}",
+  nativeSubmit: "Book · {slot}",
+  nativePay: "Pay {amount} and book",
+  depositTitle: "{amount} deposit by card · taken off the price",
+  depositRest: "Left to pay on the day",
+  depositHold: "Your slot is held for 15 min while you pay.",
+  depositVia: "Card payment via Stripe",
+  bookedTitle: "You’re booked.",
+  bookedLede: "We call you before we come.",
+  bookedChange: "To change or cancel:",
+  bookedPending: "Request received for {slot}: we will call you to confirm the slot.",
 };
 
 const FR: LeadCaptureText = {

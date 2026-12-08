@@ -38,7 +38,7 @@ export const LANG_COOKIE_MAX_AGE = 31536000;
 export const HOST_MARK = "_";
 export const GONE = "404";
 export const GONE_HEADER = "x-landing-not-found";
-export const NON_PAGE_ROUTES = ["/quote", "/quote/booking", "/quote/confirm", "/og", "/health", "/.well-known/sa-site", "/sitemap.xml", "/robots.txt", "/avis"] as const;
+export const NON_PAGE_ROUTES = ["/quote", "/quote/booking", "/quote/confirm", "/quote/slots", "/og", "/health", "/.well-known/sa-site", "/sitemap.xml", "/robots.txt", "/avis"] as const;
 
 /**
  * The path no route matches, in a language.

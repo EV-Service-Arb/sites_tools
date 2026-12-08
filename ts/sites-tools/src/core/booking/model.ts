@@ -53,6 +53,24 @@ export function bookingOf(place: { booking?: BookingConfig | undefined }, varian
   return pick(variant) ?? pick(booking.default) ?? { provider: "manual" };
 }
 
+/** A `native` booking's start, posted with the lead: `booking.requested@1`'s `start_at` (`startAtOf`). */
+export const START_AT_FIELD = "start_at";
+
+/** The instant a `native` start posted with a lead names, when `booking.requested@1` takes it as one; else `null`. */
+export function postedStart(value: string): string | null {
+  return bookingRequested({ lead_ref: "lead-1-00000000", provider: "native", start_at: value })?.start_at ?? null;
+}
+
+/** The thanks page's query naming a `native` slot booked with the lead, so a plain post's thanks says when. */
+export const BOOKED_PARAM = "booked";
+
+/** The booked start on the thanks page's query (`BOOKED_PARAM`), or `null`. */
+export function thanksBooked(search: URLSearchParams | Readonly<Record<string, string | string[] | undefined>>): string | null {
+  const raw = search instanceof URLSearchParams ? search.get(BOOKED_PARAM) : search[BOOKED_PARAM];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === "string" ? postedStart(value) : null;
+}
+
 /** The fields a slot preference is posted under, with the lead (`slot` in the steps) or alone (`manual`, after it). */
 export const PREFERRED_DATE_FIELD = "preferred_date";
 export const PREFERRED_PART_FIELD = "preferred_part";

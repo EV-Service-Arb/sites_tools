@@ -14,9 +14,9 @@ stays in the brand.
 | Import | Runtime | What |
 |---|---|---|
 | `@evinvest/sites-tools` | anywhere (edge, client, server) | `defineSite`, places, routing (`createRouting`), the lead schema and funnel (`createAcceptLead`), the price list (`PricingModel`, `priceOf`, `flowOf`), antispam, JSON-LD / sitemap / robots builders, analytics events, the copy contract |
-| `@evinvest/sites-tools/server` | Node, `server-only` | `createServerEnv`, `createPlaceSource`, `createPricingSource`, the lead store (`openLeadStore` by `LEADS_DB_URL`: `sqlite:` today, `postgres://` a stub that refuses at boot), `checkLeadStore`, `leadNotifier`, `leadWebhook` (signed, outboxed), `sendMail`, `clientKey` |
+| `@evinvest/sites-tools/server` | Node, `server-only` | `createServerEnv`, `createPlaceSource`, `createPricingSource`, `createBookingSource` (native slots, a held booking's pay link), the lead store (`openLeadStore` by `LEADS_DB_URL`: `sqlite:` today, `postgres://` a stub that refuses at boot), `checkLeadStore`, `leadNotifier`, `leadWebhook` (signed, outboxed), `sendMail`, `clientKey` |
 | `@evinvest/sites-tools/proxy` | edge | `createProxy(site)`, `PROXY_MATCHER` |
-| `@evinvest/sites-tools/next` | Next server (routes, RSC) | `quoteRoute`, `bookingRoute`, `confirmRoute`, the review kit's `kitPhotoRoute` / `kitEventsRoute` (`app/avis/[slug]/…`, signed to the conductor with the ingest key), `sitemapRoute`, `robotsRoute`, `ogRoute`, `healthRoute`, `siteReportRoute`, `createPlaceLoader`, `loadLocale`, `placeMetadata` / `brandMetadata` / `statusMetadata`, `metadataBase` |
+| `@evinvest/sites-tools/next` | Next server (routes, RSC) | `quoteRoute`, `bookingRoute`, `slotsRoute`, `confirmRoute`, the review kit's `kitPhotoRoute` / `kitEventsRoute` (`app/avis/[slug]/…`, signed to the conductor with the ingest key), `sitemapRoute`, `robotsRoute`, `ogRoute`, `healthRoute`, `siteReportRoute`, `createPlaceLoader`, `loadLocale`, `placeMetadata` / `brandMetadata` / `statusMetadata`, `metadataBase` |
 | `@evinvest/sites-tools/next/config` | `next.config.ts`, `vitest.config.ts` | `withLanding`, `buildEnv` and the `assets/` readers |
 | `@evinvest/sites-tools/react` | either side | `LangSwitch`, `CallBar`, `StatusScreen`, `PlaceDirectory`, `AreaChips`, `Coverage`, `MapFacade` (client), `QuoteFormShell`, `FormSelect` (client) with `loadLazyParts` for tests, `LeadCapture` (client) and the booking adapters, `Faq` (`open`: the item drawn open), `AnalyticsBoundary` (client), plus the kit and marketing pieces a landing composes with |
 | `@evinvest/sites-tools/next/kit` | `app/avis/` (RSC) | the review kit's `kitPage` (the conductor's offer → Google's form, the drafts or the one tap) and `KitDocument`, its own root layout (Geist, none of the brand's styles) |
@@ -823,6 +823,38 @@ export const POST = bookingRoute({ env: serverEnv, webhook });
   first-load JS to the template's place page (170,853 → 173,979 B against
   its 158,000 B target: +10.1 %, within the 20 % tolerance).
 
+### Native: a slot in the place's calendar
+
+A place whose booking is `native` books in a calendar of sites_panel's
+(`createBookingSource(site).slots(slug)`: `null` — no calendar, no slots,
+the source down — is no native booking offered). `LeadCapture`'s
+`native={{ slots, phone }}` in `steps` asks a start after the need: a strip of
+days (`n libres`, a full day greyed) over the chosen day's times, each a radio
+posting `start_at` (`startAtOf`), every day's times listed without a script.
+
+```text
+ card ──POST /quote (+start_at)──▶ quoteRoute: lead stored, lead.created + booking.requested{native}
+                                   queued, then sent at once as one batch (outbox sendNow)
+        ◀── booked ─────────────── accepted (the calendar takes no deposit, or its pay link says not_held)
+        ◀── held → pay link ────── accepted, GET /api/internal/…/leads/{lead}/pay → {url}: the page goes there
+        ◀── 422 start_at ───────── rejected slot_taken | slot_off_grid | slot_out_of_range: back to the times,
+                                   the start struck, the nearest after it ringed, the contact kept
+        ◀── pending ────────────── no verdict (the outbox sends it on) or any other word: the call confirms it
+```
+
+- **One lead, many starts.** The submission id ignores `start_at`, so a start
+  asked again after a refusal is the same lead; each start is its own outbox
+  row (`booking:<leadRef>@<start_at>`), the lead's `lead.created` resent with it
+  (a `duplicate`).
+- **Without a script** the 303 goes to the thanks page with `?booked=<start>`
+  (`thanksBooked`), to the pay link, or back to the card with
+  `lead_error=start_at`.
+- **Fresher than the page.** The card reads `/quote/slots?location=<slug>`
+  (`slotsRoute`) once hydrated; the source caches 15 s on the fetch, so a page
+  that reads it revalidates as often.
+- **Never booked on a guess.** An accepted start under a calendar with a
+  deposit whose pay link cannot be read is `pending`, not `booked`.
+
 Tailwind v4 does not scan `node_modules`; the brand's `globals.css` names the
 package:
 
@@ -861,6 +893,10 @@ export const GET = confirmRoute(site, { pricing, text: locale => TEXT[locale].le
 // app/quote/booking/route.ts — a priced lead's booking request (`booking.requested@1`)
 export const dynamic = "force-dynamic";
 export const POST = bookingRoute({ env: serverEnv, webhook });
+
+// app/quote/slots/route.ts — a native place's free starts, for the card's script
+export const dynamic = "force-dynamic";
+export const GET = slotsRoute({ booking: createBookingSource(site) });
 
 // app/health/route.ts — the readiness probe
 export const dynamic = "force-dynamic";

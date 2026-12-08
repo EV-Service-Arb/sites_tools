@@ -4,7 +4,9 @@ import { createAcceptLead, PRICE_CHANGED, submitTagsOf } from "../core/accept";
 import { analyticsSink, EVENTS } from "../core/analytics";
 import { RateLimiter } from "../core/antispam";
 import { CARD_FIELD, CARD_ID, channelOf, LEAD_CARD_PARAM, LEAD_ERROR_PARAM, type LeadStore } from "../core/lead";
-import type { SiteChannel } from "@evinvest/sites-contract";
+import { bookingRejection, type SiteChannel } from "@evinvest/sites-contract";
+import { BOOKED_PARAM, postedStart, START_AT_FIELD } from "../core/booking/model";
+import type { BookingSource } from "../server/booking-source";
 import type { Place } from "../core/place/types";
 import { createPlaceView } from "../core/place/view";
 import { createRouting } from "../core/routing";
@@ -23,9 +25,18 @@ import type { PricingSource } from "../server/pricing-source";
  * A refused lead goes back to its card with the field to fix
  * (`/fr?lead_error=phone#devis`); a script asking for JSON (`Accept:
  * application/json`) is answered `422 { ok: false, field }` instead, and
- * `200 { ok: true, location, lead, cents?, slot? }` for a lead taken — `lead`
+ * `200 { ok: true, location, lead, cents?, slot?, booking? }` for a lead taken — `lead`
  * its public reference (`leadRef`), `cents` the price the server took it at,
  * `slot` the preferred slot it kept (`{ date?, part? }`).
+ *
+ * A lead posted with a `native` start (`start_at`) waits for the panel: its
+ * `lead.created` and `booking.requested` go out at once, in one batch, and the
+ * verdict is the answer — `booking: { status, start_at, pay? }`: `booked`;
+ * `held` until the deposit is paid at `pay` (a plain post is sent there);
+ * `pending` when the panel's word did not come (the outbox sends it on, and
+ * the business calls). A start the panel refused (`slot_taken`,
+ * `slot_off_grid`, `slot_out_of_range`) is a refusal of `start_at`, the
+ * lead kept: `422 { ok: false, field: "start_at", reason }`, or the 303 back.
  *
  * ```ts
  * export const dynamic = "force-dynamic";
@@ -58,6 +69,8 @@ export interface QuoteRouteDeps<L extends string> {
    * source the page showed (`createPricingSource`); absent → `site.pricing`.
    */
   pricing?: PricingSource;
+  /** The panel's reads for a `native` booking: the pay link of a held one. */
+  booking?: BookingSource;
   /** Opened on first use (`next build` imports the route); defaults to `LEADS_DB_URL`'s. */
   store?: () => LeadStore;
   /** Defaults to `env().leadRateLimit`, built on the first lead. */
@@ -198,6 +211,39 @@ export function quoteRoute<L extends string, P extends string>(
     return `?${query}#${target}`;
   }
 
+  /**
+   * A native start for a stored lead, given its worker by the panel as the visitor waits. Never
+   * refuses but on the panel's word about the start: anything else the panel did not say is
+   * `pending`, the lead stored and its request left to the outbox.
+   */
+  async function bookNative(id: number, slug: string | null, leadRef: string, startAt: string): Promise<{ status: "booked" } | { status: "held"; pay: string } | { status: "pending" } | { status: "refused"; reason: string }> {
+    const hook = leadWebhook();
+    if (!hook) {
+      log.warn(`quote: lead ${id} posted a native start, but the lead webhook is off; answered pending`);
+      return { status: "pending" };
+    }
+    const sent = await hook.bookNative({ lead_ref: leadRef, provider: "native", start_at: startAt });
+    if (sent.kind !== "verdict") {
+      log.warn(`quote: lead ${id}'s native start: ${sent.kind === "unsent" ? "no verdict from the panel, left to the outbox" : "its lead was never queued"}; answered pending`);
+      return { status: "pending" };
+    }
+    const { status, reason } = sent.verdict;
+    if (status === "accepted" || status === "duplicate") {
+      // The panel holds a slot only under a calendar's deposit: none, nothing to ask.
+      if (slug !== null && (await deps.booking?.slots(slug))?.prepay === null) return { status: "booked" };
+      const pay = deps.booking ? await deps.booking.payLink(leadRef) : ({ kind: "down", detail: "no booking source" } as const);
+      if (pay.kind === "held") return { status: "held", pay: pay.url };
+      if (pay.kind === "not_held") return { status: "booked" };
+      // The slot is the lead's, maybe held: the visitor is promised the call, never a booking unconfirmed.
+      log.error(`quote: lead ${id}'s native start was given, but its pay link could not be read (${pay.detail}); answered pending`);
+      return { status: "pending" };
+    }
+    const word = status === "rejected" ? bookingRejection(reason ?? "") : null;
+    if (word === "slot_taken" || word === "slot_off_grid" || word === "slot_out_of_range") return { status: "refused", reason: word };
+    log.warn(`quote: lead ${id}'s native start was ${status} (${word ?? "no booking word"}); answered pending`);
+    return { status: "pending" };
+  }
+
   /** Self-contained: the thing that failed may be the thing that renders pages. */
   function unavailable(slug: string | null, locale: L): Response {
     const place = (slug ? bakedPlace(site, slug) : undefined) ?? null;
@@ -224,6 +270,17 @@ export function quoteRoute<L extends string, P extends string>(
       const locale = form.get("locale");
       return unavailable(null, typeof locale === "string" && site.i18n.isLocale(locale) ? locale : site.i18n.defaultLocale);
     }
+    const rawStart = form.get(START_AT_FIELD);
+    const startAt = typeof rawStart === "string" && rawStart !== "" ? postedStart(rawStart) : undefined;
+    if (startAt === null) {
+      const locale = form.get("locale");
+      const slug = form.get("location");
+      log.warn("quote: a native start posted that booking.requested does not take; refused");
+      if (wantsJson(request)) return json(422, { ok: false, field: START_AT_FIELD });
+      return seeOther(
+        href(request, typeof slug === "string" ? slug : null, typeof locale === "string" && site.i18n.isLocale(locale) ? locale : site.i18n.defaultLocale, refused(form, START_AT_FIELD, "form")),
+      );
+    }
     // The request's events, marked as the browser's are (`analyticsSink`).
     const cookies = request.headers.get("cookie") ?? "";
     const sinkFor = (slug: string | null) => analyticsSink({ key: env.posthogKey, host: env.posthogHost, brandId: site.brand.id }, slug, undefined, deps.qaCookie, cookies);
@@ -240,6 +297,8 @@ export function quoteRoute<L extends string, P extends string>(
         const hook = leadWebhook();
         if (!hook) return;
         hook.enqueue(lead, id, meta);
+        // A native start sends it now, with its booking, below.
+        if (startAt !== undefined) return;
         defer(() =>
           hook.tick().then(
             () => undefined,
@@ -272,6 +331,17 @@ export function quoteRoute<L extends string, P extends string>(
     switch (outcome.kind) {
       // A suspected bot is answered exactly as a person is.
       case "stored": {
+        if (startAt !== undefined) {
+          const booked = await bookNative(outcome.id, outcome.lead.placeSlug, outcome.ref, startAt);
+          if (booked.status === "refused") {
+            if (scripted) return json(422, { ok: false, field: START_AT_FIELD, reason: booked.reason });
+            return seeOther(href(request, outcome.lead.placeSlug, outcome.locale, refused(form, START_AT_FIELD, "form")));
+          }
+          const thanks = href(request, outcome.lead.placeSlug, outcome.locale, thanksSuffix(channelOf(outcome.lead)));
+          const location = booked.status === "booked" ? `${thanks}${thanks.includes("?") ? "&" : "?"}${BOOKED_PARAM}=${encodeURIComponent(startAt)}` : thanks;
+          if (!scripted) return seeOther(booked.status === "held" ? booked.pay : location);
+          return json(200, { ok: true, location, lead: outcome.ref, ...(outcome.lead.price ? { cents: outcome.lead.price.cents } : {}), booking: { ...booked, start_at: startAt } });
+        }
         const location = href(request, outcome.lead.placeSlug, outcome.locale, thanksSuffix(channelOf(outcome.lead)));
         const price = outcome.lead.price ? { cents: outcome.lead.price.cents } : {};
         const slot = outcome.lead.preference ? { slot: outcome.lead.preference } : {};

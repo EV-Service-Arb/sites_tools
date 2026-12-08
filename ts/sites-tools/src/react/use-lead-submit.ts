@@ -5,6 +5,7 @@ import { ANALYTICS_ID_FIELD } from "../core/accept";
 import { DAY_PARTS, type SiteChannel } from "@evinvest/sites-contract";
 import type { SlotPreference } from "../core/lead";
 import { CHANNEL_FIELD, SUBMISSION_FIELD } from "../core/lead";
+import { START_AT_FIELD } from "../core/booking/model";
 import { THANKS } from "../core/routing";
 import { useAnalyticsId } from "./analytics-context";
 
@@ -37,6 +38,8 @@ export interface LeadSent {
    * (`bookingRoute`) proves the lead is this page's with.
    */
   submission?: string;
+  /** A native start posted with the lead, as the panel answered it: `booked`, or `pending` its word. A `held` one never lands here: the page leaves to pay. */
+  booking?: { status: "booked" | "pending"; start_at: string };
 }
 
 /** Leaving the page, behind a seam a test can stand in for (jsdom cannot navigate). */
@@ -73,6 +76,8 @@ function stamp(form: HTMLFormElement, extra: Readonly<Record<string, string>> = 
   if (!(field instanceof HTMLInputElement)) return;
   const posted = new FormData(form);
   posted.delete(SUBMISSION_FIELD);
+  // Another start for the same lead after the panel refused one: the same lead, asking again.
+  posted.delete(START_AT_FIELD);
   for (const [key, value] of Object.entries(extra)) posted.set(key, value);
   const lead = new URLSearchParams([...posted].filter((e): e is [string, string] => typeof e[1] === "string")).toString();
   const known = minted.get(form);
@@ -101,7 +106,17 @@ export function postInBackground(form: HTMLFormElement, extra: Readonly<Record<s
   );
 }
 
-type Answer = { ok: true; location: string; lead?: string; cents?: number; slot?: SlotPreference } | { ok: false; field: string; cents?: number };
+type Booking = { status: "booked" | "pending"; start_at: string } | { status: "held"; start_at: string; pay: string };
+type Answer = { ok: true; location: string; lead?: string; cents?: number; slot?: SlotPreference; booking?: Booking } | { ok: false; field: string; cents?: number };
+
+/** The route's `booking`, its statuses and an absolute pay link (sites' own page, another origin) — anything else is none. */
+function bookingOf(v: unknown): Booking | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { status, start_at, pay } = v as Record<string, unknown>;
+  if (typeof start_at !== "string") return null;
+  if (status === "held") return typeof pay === "string" && /^https?:\/\//.test(pay) ? { status, start_at, pay } : null;
+  return status === "booked" || status === "pending" ? { status, start_at } : null;
+}
 
 /** The route's `slot`, read as the contract's day and part — anything else is none. */
 function slotOf(v: unknown): SlotPreference | null {
@@ -131,15 +146,17 @@ async function readAnswer(res: Response): Promise<Answer | null> {
       throw error;
     });
     if (typeof body !== "object" || body === null) return null;
-    const { ok, location, field, lead, cents, slot } = body as Record<string, unknown>;
+    const { ok, location, field, lead, cents, slot, booking } = body as Record<string, unknown>;
     if (ok === true && typeof location === "string" && OWN_PATH.test(location)) {
       const kept = slotOf(slot);
+      const native = bookingOf(booking);
       return {
         ok,
         location,
         ...(typeof lead === "string" && LEAD_REF.test(lead) ? { lead } : {}),
         ...(typeof cents === "number" && Number.isSafeInteger(cents) && cents >= 0 ? { cents } : {}),
         ...(kept ? { slot: kept } : {}),
+        ...(native ? { booking: native } : {}),
       };
     }
     // `cents`: with `price_changed`, the price the lead would be taken at now.
@@ -242,9 +259,12 @@ export function useLeadSubmit(done: boolean | ((channel: FormChannel) => boolean
           // Still pending: the page is leaving, or the form is gone. The next
           // lead from this form (Back, another need) gets an id of its own.
           minted.delete(form);
+          // The deposit is paid on sites' page, which says the slot is booked.
+          if (answer.booking?.status === "held") return navigation.assign(answer.booking.pay);
+          const native = answer.booking ? { booking: { status: answer.booking.status, start_at: answer.booking.start_at } } : {};
           const submission = data.get(SUBMISSION_FIELD);
           const ref = answer.lead && typeof submission === "string" && submission !== "" ? { lead: answer.lead, submission } : answer.lead ? { lead: answer.lead } : {};
-          if (typeof done === "function" ? done(lead.channel) : done) setSent({ ...lead, ...ref, ...(answer.cents !== undefined ? { cents: answer.cents } : {}), ...(answer.slot ? { slot: answer.slot } : {}) });
+          if (typeof done === "function" ? done(lead.channel) : done) setSent({ ...lead, ...ref, ...(answer.cents !== undefined ? { cents: answer.cents } : {}), ...(answer.slot ? { slot: answer.slot } : {}), ...native });
           else navigation.assign(answer.location);
         },
         () => {

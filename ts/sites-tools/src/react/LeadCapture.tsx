@@ -12,7 +12,9 @@ import { bookingOf } from "../core/booking/model";
 import { DEFAULT_TIME_ZONE } from "../core/place/hours";
 import { servedLocalities, storefrontOf, type Place } from "../core/place/types";
 import { ESTIMATE_UNKNOWN, flowOf, type LeadFlows } from "../core/pricing/flow";
-import { priceOf, type DayPart, type PricingInput, type PricingModel } from "@evinvest/sites-contract";
+import { priceOf, slotsOf, type DayPart, type PricingInput, type PricingModel, type Slots } from "@evinvest/sites-contract";
+import { START_AT_FIELD } from "../core/booking/model";
+import { NativeBooked, NativeDeposit, NativeSlotField, prepayText, startText, type NativePart } from "./LeadBookingNative";
 import { labelOf } from "../core/pricing/label";
 import type { BookingAdapters } from "./booking-adapters";
 import { focusNext } from "./focus-next";
@@ -41,7 +43,7 @@ import { useRepriced } from "./use-repriced";
 export type LeadCapturePart =
   | "root" | "head" | "title" | "lede" | "form" | "contact" | "submit" | "trust" | "privacy" | "opening" | "others" | "done"
   | "needs" | "need" | "summary" | "icon" | "optionHint" | "intro" | "introOptions" | "introOption" | "stepNext"
-  | FieldPart | ChannelPart | EstimatePart | PricePart | StepsPart | PricedPart | BookingPart | MessengerPart;
+  | FieldPart | ChannelPart | EstimatePart | PricePart | StepsPart | PricedPart | BookingPart | MessengerPart | NativePart;
 
 export interface LeadCaptureProps {
   /** Its hours order the channels; its service area suggests the commune. */
@@ -86,6 +88,16 @@ export interface LeadCaptureProps {
    * provider — from a client component only: a server one cannot pass functions.
    */
   bookingAdapters?: BookingAdapters | undefined;
+  /**
+   * `steps` only: a native booking — the place's free starts
+   * (`createBookingSource(site).slots`, never `null` here: no slots, no
+   * native booking) and the number a booking is changed by. The card asks a
+   * start after the need, posts it with the lead (`start_at`) and says booked
+   * on the panel's word — or sends the visitor to pay the deposit, or back to
+   * the times when the start was taken. The slots are read again from
+   * `/quote/slots` (`slotsRoute`) once the script runs: the page may be older.
+   */
+  native?: { slots: Slots; phone: string | null } | undefined;
   /**
    * The variant of the `booking_provider` experiment (`BOOKING_EXPERIMENT`):
    * the provider this visitor is offered, when the place has it; else the
@@ -247,6 +259,24 @@ export function LeadCapture(props: LeadCaptureProps) {
   const [typed, setTyped] = useState<{ locality?: string; name?: string }>({});
   const localityShown = typed.locality ?? postcode ?? (served.length === 1 ? served[0] : undefined);
   const [slotDay, setSlotDay] = useState<string | undefined>(undefined);
+  const [slots, setSlots] = useState<Slots | null>(props.native?.slots ?? null);
+  const native = steps && slots !== null;
+  const [start, setStart] = useState<string | undefined>(undefined);
+  const [startDay, setStartDay] = useState<string | undefined>(undefined);
+  const [taken, setTaken] = useState<readonly string[]>([]);
+  const [refusedStart, setRefusedStart] = useState<string | null>(null);
+  const slotsAsked = steps && props.native !== undefined;
+  useEffect(() => {
+    if (!slotsAsked) return;
+    fetch(`/quote/slots?location=${encodeURIComponent(place.slug)}`, { cache: "no-store" })
+      .then(res => (res.ok ? res.json() : null))
+      .then((v: unknown) => {
+        const fresh = slotsOf(v);
+        if (fresh) setSlots(fresh);
+      })
+      // The page's slots stand: a start gone since is the panel's to refuse.
+      .catch(() => undefined);
+  }, [slotsAsked, place.slug]);
   const [slotPart, setSlotPart] = useState<DayPart | undefined>(undefined);
   // Another answer to the intro is another range of days: the day chosen goes with the old one.
   const setIntro = (value: string) => {
@@ -281,13 +311,18 @@ export function LeadCapture(props: LeadCaptureProps) {
   }
   // A priced lead stays in the card: its price is confirmed there, and the slot promised.
   // `thanks` offers its messengers in the success: the card stays.
-  const staysInCard = (ch: "form" | "callback") => props.done !== undefined || (ch === "form" && (flow !== "quote" || shown === "thanks"));
+  const staysInCard = (ch: "form" | "callback") => props.done !== undefined || (ch === "form" && (native || flow !== "quote" || shown === "thanks"));
   const { sent, onSubmit, busy, failure, retry } = useLeadSubmit(
     staysInCard,
     { mobile: wire.mobile, name: props.name?.field },
     {
       onRefused: (channel, field, cents) => {
         repriced.refused(field, cents);
+        if (field === START_AT_FIELD && start !== undefined) {
+          setTaken(t => [...t, start]);
+          setRefusedStart(start);
+          setStart(undefined);
+        }
         // The intro's callback is this form's: its refusal shows here, not in the folded callback.
         setError({ channel: callbackPreset ? "form" : channel, field });
       },
@@ -297,7 +332,7 @@ export function LeadCapture(props: LeadCaptureProps) {
   // The form's refusal by where it shows: under the field the card draws, else above the submit.
   const formError = error?.channel === "form" ? error.field : null;
   const at = (field: string) => (formError === field ? errorText(field, text) : null);
-  const drawn = (field: string) => OWN_FIELDS.form.includes(field) || (callbackPreset && field === "consent");
+  const drawn = (field: string) => OWN_FIELDS.form.includes(field) || (callbackPreset && field === "consent") || (native && field === START_AT_FIELD);
   const above = formError === PRICE_CHANGED ? repriced.message() : formError !== null && !drawn(formError) ? errorText(formError, text) : null;
   const doneRef = useRef<HTMLDivElement>(null);
   // The form the focus was in is gone: the news takes it, and is read out.
@@ -321,6 +356,7 @@ export function LeadCapture(props: LeadCaptureProps) {
   const slotAsked = intro?.options.some(o => o.slot !== undefined) === true;
   const slotOn =
     slotAsked &&
+    !native &&
     !callbackPreset &&
     bookingChoice.provider === "manual" &&
     (chosen === undefined || chosen.slot !== undefined) &&
@@ -329,7 +365,7 @@ export function LeadCapture(props: LeadCaptureProps) {
   const questionsOf = (estimateIds: readonly string[]): string[] =>
     callbackPreset
       ? [...(intro ? ["intro"] : []), "phone"]
-      : [...(intro ? ["intro"] : []), "need", ...estimateIds, ...(slotOn ? ["slot"] : []), "locality", "phone", ...(props.name ? ["name"] : [])];
+      : [...(intro ? ["intro"] : []), "need", ...estimateIds, ...(slotOn || native ? ["slot"] : []), "locality", "phone", ...(props.name ? ["name"] : [])];
   const screens: readonly Screen[] = steps ? screensOf(props.screens, questionsOf(asked.map(i => i.id))) : [];
   const stepIds = screens.map(s => s.id);
   const screenOf = (step: StepId) => screens.find(s => s.id === step);
@@ -351,7 +387,7 @@ export function LeadCapture(props: LeadCaptureProps) {
       case "need":
         return need !== undefined;
       case "slot":
-        return slotDayShown !== undefined && slotPart !== undefined;
+        return native ? start !== undefined : slotDayShown !== undefined && slotPart !== undefined;
       case "locality":
         return localityShown !== undefined;
       case "name":
@@ -363,7 +399,7 @@ export function LeadCapture(props: LeadCaptureProps) {
     }
   };
   const answered = (step: StepId) => screenOf(step)?.ask.every(answeredQuestion) ?? false;
-  const stepper = useLeadSteps(stepIds, answered, steps && formError !== null ? stepOfField(screens, formError, intro?.field) : null, events.step);
+  const stepper = useLeadSteps(stepIds, answered, steps && formError !== null ? stepOfField(screens, formError === START_AT_FIELD ? "slot" : formError, intro?.field) : null, events.step);
   const { moveOn, focusAfterSelect } = useLeadFocus(formRef, { steps, focusNext: props.focusNext === true, current: stepper.current });
   // A screen of one tile question moves on with the tap; any other with its button, so its answers can be changed first.
   const tapMovesOn = (question: string) => {
@@ -544,8 +580,22 @@ export function LeadCapture(props: LeadCaptureProps) {
       <div ref={root} {...rootProps}>
         <div ref={doneRef} role="status" tabIndex={-1} className={cn("flex flex-col gap-4 outline-none", c?.done)}>
           <Fragment key="done">{done}</Fragment>
-          {sent.channel === "form" && flow !== "quote" && (
-            <LeadCapturePriced sent={sent} booking={bookingFor(sent)} locale={locale} text={flowText} classNames={c} />
+          {sent.booking && slots ? (
+            <NativeBooked
+              booking={sent.booking}
+              slots={slots}
+              locale={locale}
+              text={flowText}
+              lines={[
+                [needs.find(n => n.value === sent.fields[wire.subject])?.label, sent.cents !== undefined ? formatCents(sent.cents, locale) : undefined].filter(Boolean).join(" · "),
+                sent.fields[wire.locality] ?? "",
+              ].filter(line => line !== "")}
+              phone={props.native?.phone ?? null}
+              className={c?.booked}
+            />
+          ) : (
+            sent.channel === "form" &&
+            flow !== "quote" && <LeadCapturePriced sent={sent} booking={bookingFor(sent)} locale={locale} text={flowText} classNames={c} />
           )}
           {sent.channel === "form" && slot("done")}
         </div>
@@ -623,13 +673,18 @@ export function LeadCapture(props: LeadCaptureProps) {
     />
   );
   const bookSubmit = text.bookSubmitPrice !== undefined && repriced.price ? fillText(text.bookSubmitPrice, { price: formatCents(repriced.price.cents, locale) }) : flowText.bookSubmit;
+  const nativeSubmit = slots?.prepay
+    ? fillText(flowText.nativePay, { amount: prepayText(slots.prepay, locale) })
+    : slots && start
+      ? fillText(flowText.nativeSubmit, { slot: startText(start, slots, locale, flowText) })
+      : flowText.bookSubmit;
   const mainBusy = busy === "form" || (callbackPreset && busy === "callback");
   const mainFailure = failure && (failure.channel === "form" || callbackPreset) ? failure.failure : null;
   function submitOf(label?: string, o: { form?: string; className?: string; icon?: ReactNode } = {}) {
     return (
       <SubmitButton
         busy={mainBusy}
-        label={label ?? (callbackPreset ? text.callbackSubmit : flow === "quote" ? text.submit : bookSubmit)}
+        label={label ?? (callbackPreset ? text.callbackSubmit : native ? nativeSubmit : flow === "quote" ? text.submit : bookSubmit)}
         sending={text.sending}
         form={o.form}
         className={cn(callbackPreset ? cn(c?.submit, c?.callbackSubmit) : c?.submit, o.className)}
@@ -662,6 +717,7 @@ export function LeadCapture(props: LeadCaptureProps) {
       <FailureMessage failure={mainFailure} text={text} onRetry={retry} className={c?.error} />
       <div className={cn("flex flex-col gap-3", c?.trust)}>
         {!contactSlot && submitOf()}
+        {native && slots?.prepay && <p className="text-center text-xs text-ink-soft">{flowText.depositVia}</p>}
         {contactSlot && noScript()}
         {slot("afterSubmit")}
         <Fragment key="trust">{props.trust}</Fragment>
@@ -722,6 +778,33 @@ export function LeadCapture(props: LeadCaptureProps) {
           ),
         };
       case "slot": {
+        if (native && slots) {
+          return {
+            label: flowText.slotWhen,
+            value: start ? startText(start, slots, locale, flowText) : null,
+            node: (
+              <NativeSlotField
+                key="slot"
+                slots={slots}
+                locale={locale}
+                text={flowText}
+                day={startDay}
+                value={start}
+                taken={taken}
+                refused={refusedStart ?? (formError === START_AT_FIELD ? true : null)}
+                required
+                onDay={setStartDay}
+                onPick={at => {
+                  setStart(at);
+                  setRefusedStart(null);
+                  setError(null);
+                  pin();
+                }}
+                classNames={c}
+              />
+            ),
+          };
+        }
         const part = slotPart && { morning: flowText.partMorning, afternoon: flowText.partAfternoon, evening: flowText.partEvening }[slotPart];
         const day = slotDayShown && new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${slotDayShown}T12:00:00Z`));
         const answer = (set: () => void, radio: HTMLInputElement | null) => (radio ? moveOn(() => (set(), pin()), radio, false) : (set(), pin()));
@@ -787,6 +870,16 @@ export function LeadCapture(props: LeadCaptureProps) {
             {photos}
             {questions.map(q => q.node)}
             <Fragment key="extras">{props.extras}</Fragment>
+            {native && slots?.prepay && (
+              <NativeDeposit
+                key="deposit"
+                prepay={slots.prepay}
+                rest={repriced.price ? formatCents(repriced.price.cents - slots.prepay.amount_cents, locale) : null}
+                locale={locale}
+                text={flowText}
+                className={c?.deposit}
+              />
+            )}
             {tail}
           </>
         ),
@@ -799,7 +892,7 @@ export function LeadCapture(props: LeadCaptureProps) {
           {questions.map(q => q.node)}
           {!(screen.ask.length === 1 && tapMovesOn(screen.ask[0] ?? "")) && (
             <Button key="next" type="button" size="touch" data-lead-chrome="" className={cn("w-full", c?.stepNext)} onClick={continueScreen}>
-              {screen.next ?? flowText.stepNext}
+              {screen.next ?? (slots && start && screen.ask.includes("slot") ? fillText(flowText.slotNext, { slot: startText(start, slots, locale, flowText) }) : flowText.stepNext)}
             </Button>
           )}
         </>

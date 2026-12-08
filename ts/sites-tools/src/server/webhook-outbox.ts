@@ -59,6 +59,14 @@ export interface WebhookOutboxOptions {
 
 export type OutboxState = "pending" | "delivered" | "dead";
 
+/** The receiver's verdict on one event of a `sendNow` batch; `reason` its words, for the caller only. */
+export interface SentVerdict {
+  status: "accepted" | "duplicate" | "rejected" | "deferred";
+  reason: string | null;
+}
+
+const SENT_STATUSES: readonly SentVerdict["status"][] = ["accepted", "duplicate", "rejected", "deferred"];
+
 export interface OutboxRow {
   id: number;
   ref: string | null;
@@ -87,6 +95,14 @@ export interface WebhookOutbox {
   enqueueOnce?(body: string, ref: string, after?: string): number | null;
   /** Whether a row with this `ref` was ever queued, whatever its state. */
   hasRef?(ref: string): boolean;
+  /**
+   * The latest row of each ref, sent now as one signed batch in that order,
+   * whatever its state — for a caller that waits on the receiver's verdicts.
+   * Each row holds one event. A row whose verdict is final (`accepted`,
+   * `duplicate`, `rejected`) is delivered; a `deferred` one, and every row
+   * when no verdicts came back (`null`), stays for the timer.
+   */
+  sendNow?(refs: readonly string[]): Promise<ReadonlyMap<string, SentVerdict> | null>;
   /** One pass over the rows that are due; concurrent calls share the running one. */
   tick(): Promise<TickReport>;
   /** Ticks every `intervalMs` until `stop`; a second call is a no-op. */
@@ -251,7 +267,7 @@ async function judge(response: Response, rowId: number, log: Pick<Console, "warn
  * rows stay, are counted at open, and are not sent to a receiver that never
  * agreed to take them.
  */
-export function openWebhookOutbox(path: string, target: WebhookTarget, options: WebhookOutboxOptions = {}): WebhookOutbox & Required<Pick<WebhookOutbox, "enqueueOnce" | "hasRef">> {
+export function openWebhookOutbox(path: string, target: WebhookTarget, options: WebhookOutboxOptions = {}): WebhookOutbox & Required<Pick<WebhookOutbox, "enqueueOnce" | "hasRef" | "sendNow">> {
   const horizon = options.horizonMs ?? WEBHOOK_HORIZON_MS;
   const maxAttempts = options.maxAttempts ?? Number.POSITIVE_INFINITY;
   const baseDelay = options.baseDelayMs ?? 5_000;
@@ -280,6 +296,8 @@ export function openWebhookOutbox(path: string, target: WebhookTarget, options: 
     "INSERT INTO webhook_outbox (target, ref, body, created_at, next_attempt_at, after_ref) SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM webhook_outbox WHERE ref = ?) RETURNING id",
   );
   const byRef = db.prepare("SELECT 1 FROM webhook_outbox WHERE ref = ? LIMIT 1");
+  const latest = db.prepare("SELECT id, body FROM webhook_outbox WHERE ref = ? AND target = ? ORDER BY id DESC LIMIT 1");
+  const settle = db.prepare("UPDATE webhook_outbox SET state = 'delivered', attempts = attempts + 1, last_error = ?, done_at = ? WHERE id = ? AND state = 'pending'");
   // A row waits for the row it follows to be delivered; held, it is not due.
   const due = db.prepare(
     `SELECT id, ref, body, attempts, created_at, after_ref FROM webhook_outbox AS o WHERE state = 'pending' AND target = ? AND next_attempt_at <= ?
@@ -384,6 +402,47 @@ export function openWebhookOutbox(path: string, target: WebhookTarget, options: 
     },
     hasRef(ref) {
       return byRef.get(ref) !== undefined;
+    },
+    async sendNow(refs) {
+      const rows = refs.map(ref => {
+        const row = latest.get(ref, target.url);
+        if (row === undefined) throw new Error(`webhook_outbox: no row of ref ${ref} for this target`);
+        const events = column(JSON.parse(text(row, "body") ?? "null"), "events");
+        if (!Array.isArray(events) || events.length !== 1) throw new Error(`webhook_outbox: row of ref ${ref} is not one event`);
+        return { ref, id: int(row, "id"), event: events[0] as unknown };
+      });
+      const body = JSON.stringify({ events: rows.map(r => r.event) });
+      let response: Response;
+      try {
+        response = await send(target.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...signatureHeaders(target.signing, target, body, now()) },
+          body,
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        log.warn(`webhook: a send now of ${refs.length} row(s) got no answer (${error instanceof Error ? error.name : "error"}); left to the timer`);
+        return null;
+      }
+      // 409: an event of the batch is deferred, the others judged as in a 207.
+      if (response.status !== 207 && response.status !== 409) {
+        log.warn(`webhook: a send now of ${refs.length} row(s) answered ${response.status}; left to the timer`);
+        await response.body?.cancel();
+        return null;
+      }
+      const results = column(await response.json().catch(() => null), "results");
+      if (!Array.isArray(results)) return null;
+      const verdicts = new Map<string, SentVerdict>();
+      rows.forEach((row, index) => {
+        const result: unknown = results.find(r => column(r, "index") === index);
+        const status = SENT_STATUSES.find(s => s === column(result, "status"));
+        if (status === undefined) return;
+        const reason = column(result, "reason");
+        verdicts.set(row.ref, { status, reason: typeof reason === "string" ? reason : null });
+        if (status !== "deferred") settle.run(status === "rejected" ? `rejected: ${String(reason)}`.slice(0, ERROR_CAP) : null, now(), row.id);
+      });
+      return verdicts;
     },
     tick,
     start(intervalMs = WEBHOOK_TICK_MS) {

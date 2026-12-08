@@ -252,7 +252,7 @@ export type {
 } from "./core/content";
 
 
-export { BOOKING_EXPERIMENT, bookingHref, bookingOf, DEFAULT_BOOKING, type BookingChoice, type BookingPrefill, type OpenBookingConfig } from "./core/booking/index";
+export { BOOKING_EXPERIMENT, bookingHref, bookingOf, DEFAULT_BOOKING, thanksBooked, type BookingChoice, type BookingPrefill, type OpenBookingConfig } from "./core/booking/index";
 
 // The site ↔ panel contract, as a brand needs it beside the machinery.
 export {
@@ -303,6 +303,7 @@ export {
   type PricingModel,
   type PricingProblem,
   type SiteChannel,
+  type Slots,
 } from "@evinvest/sites-contract";
 
 export { brandStatusTarget, statusTarget, thanksChannel, thanksSuffix, type StatusTarget } from "./core/status";

@@ -23,6 +23,7 @@ export {
   type DeclareOutcome,
   type ExperimentsDeclaration,
 } from "./experiments-declared";
+export { createBookingSource, type BookingSource, type BookingSourceOptions, type PayLink } from "./booking-source";
 export { createPricingSource, type PricingSource, type PricingSourceOptions } from "./pricing-source";
 export { describeLeadDb, openLeadStore, parseLeadDb, type LeadDb } from "./lead-store";
 export { openSqliteLeadStore, type SqliteLeadStore } from "./lead-store-sqlite";
@@ -31,7 +32,7 @@ export { parseSmtpUrl, sendMail, type Mail, type SendOptions } from "./smtp";
 export { defaultLeadMail, leadNotifier, MAIL_PER_MINUTE, type LeadMail, type LeadMailShown, type LeadNotifier, type NeedLabel, type NotifyEnv } from "./notify";
 export { clientKey, NO_CLIENT_ADDRESS, parseProxyTrust, type ProxyTrust } from "./client-key";
 export { checkLeadStore } from "./boot";
-export { leadWebhook, SA_INGEST_SIGNING, type BookingQueued, type LeadWebhook, type LeadWebhookOptions } from "./lead-webhook";
+export { leadWebhook, SA_INGEST_SIGNING, type BookingQueued, type LeadWebhook, type LeadWebhookOptions, type NativeBooking } from "./lead-webhook";
 export {
   checkWebhookUrl,
   openWebhookOutbox,
@@ -42,6 +43,7 @@ export {
   type DeadRow,
   type OutboxRow,
   type OutboxState,
+  type SentVerdict,
   type TickReport,
   type WebhookOutbox,
   type WebhookOutboxOptions,

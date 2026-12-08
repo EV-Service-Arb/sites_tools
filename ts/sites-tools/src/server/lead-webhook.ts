@@ -3,7 +3,7 @@ import { ingestBody, isOpaqueId, siteEvent, uuidV7, type BookingRequested, type 
 import { channelOf, suspectOf, type Lead } from "../core/lead";
 import type { ServerEnv } from "./env";
 import { experimentsDeclaredBody, type DeclareOutcome, type ExperimentsDeclaration } from "./experiments-declared";
-import { openWebhookOutbox, type TickReport, type WebhookOutbox, type WebhookOutboxOptions } from "./webhook-outbox";
+import { openWebhookOutbox, type SentVerdict, type TickReport, type WebhookOutbox, type WebhookOutboxOptions } from "./webhook-outbox";
 import type { WebhookSigning } from "./webhook-signature";
 
 /** The panel's ingest scheme, as the conductor checks it: the MAC covers `sa-ingest/v1.<timestamp>.<body>`. */
@@ -46,6 +46,14 @@ function piiOf(lead: Lead, needLabel: (subject: string) => string): Record<strin
 /** Why `requestBooking` queued nothing. */
 export type BookingQueued = { kind: "queued"; row: number } | { kind: "duplicate" } | { kind: "unqueued" };
 
+/**
+ * The panel's verdict on a `native` request sent now: `verdict` as `sendNow`
+ * read it (`accepted` or `duplicate`: the slot is the lead's; `rejected`:
+ * `bookingRejection(reason)` says why), `unsent` when none came back (the
+ * outbox sends it later), `unqueued` when the lead's own row never was.
+ */
+export type NativeBooking = { kind: "verdict"; verdict: SentVerdict } | { kind: "unsent" } | { kind: "unqueued" };
+
 export interface LeadWebhook {
   /**
    * `lead.created@1` for the lead, queued; returns the outbox row — and, for
@@ -69,6 +77,13 @@ export interface LeadWebhook {
    * whatever it asks. `unqueued` when the lead's own row was never queued.
    */
   requestBooking(request: BookingRequested): BookingQueued;
+  /**
+   * A `native` request (`start_at`) queued behind the lead's `lead.created`
+   * and sent with it now, in one batch, for the visitor waiting on the slot —
+   * once per lead and start (`booking:<leadRef>@<start_at>`): a start the
+   * panel refused leaves the lead free to ask another.
+   */
+  bookNative(request: BookingRequested & { provider: "native"; start_at: string }): Promise<NativeBooking>;
   /**
    * Queues `experiments.declared@1` — the experiments this build runs — in
    * the same outbox. Experiments the panel would refuse are left out and
@@ -106,10 +121,11 @@ export function leadWebhook(site: { brand: { id: string } }, env: Pick<ServerEnv
     const at = new Date(now());
     return { id: uuidV7(at.getTime()), occurredAt: at, sourceId, subject };
   };
+  // The lead's own row, as `enqueue` refs it: a booking follows it, and a
+  // lead never queued (a honeypot's) is never booked to the panel.
+  const leadRow = (leadRef: string) => `lead:${/^lead-(\d+)-/.exec(leadRef)?.[1] ?? ""}`;
   const requestBooking = (request: BookingRequested): BookingQueued => {
-    // The lead's own row, as `enqueue` refs it: the booking follows it, and
-    // a lead never queued (a honeypot's) is never booked to the panel.
-    const lead = `lead:${/^lead-(\d+)-/.exec(request.lead_ref)?.[1] ?? ""}`;
+    const lead = leadRow(request.lead_ref);
     if (!outbox.hasRef(lead)) return { kind: "unqueued" };
     const body = ingestBody(siteEvent("booking.requested@1", head({ brandId, leadId: request.lead_ref }), request));
     const row = outbox.enqueueOnce(JSON.stringify(body), `booking:${request.lead_ref}`, lead);
@@ -118,6 +134,16 @@ export function leadWebhook(site: { brand: { id: string } }, env: Pick<ServerEnv
   return {
     outbox,
     requestBooking,
+    async bookNative(request) {
+      const lead = leadRow(request.lead_ref);
+      if (!outbox.hasRef(lead)) return { kind: "unqueued" };
+      const ref = `booking:${request.lead_ref}@${request.start_at}`;
+      const body = ingestBody(siteEvent("booking.requested@1", head({ brandId, leadId: request.lead_ref }), request));
+      outbox.enqueueOnce(JSON.stringify(body), ref, lead);
+      const verdicts = await outbox.sendNow([lead, ref]);
+      const verdict = verdicts?.get(ref);
+      return verdict === undefined ? { kind: "unsent" } : { kind: "verdict", verdict };
+    },
     declareExperiments(experiments, summaries) {
       const { body, skipped } = experimentsDeclaredBody(experiments, { brandId, sourceId, at: new Date(now()), ...(summaries ? { summaries } : {}) });
       const row = outbox.enqueue(JSON.stringify(body), `experiments:${body.events.map(e => e.id).join(",")}`);
