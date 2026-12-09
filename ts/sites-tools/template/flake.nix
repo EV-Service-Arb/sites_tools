@@ -1,6 +1,6 @@
 {
   inputs = {
-    v_flakes.url = "github:valeratrades/v_flakes?ref=v1.6";
+    v_flakes.url = "github:EV-Main/v_flakes?ref=v1.6";
     # sites_tools at the tag of the @evinvest/sites-tools version in
     # package-lock.json — mkLanding refuses a mismatch.
     sites_tools.url = "github:EV-Service-Arb/sites_tools?ref=@evinvest/sites-tools-v0.34.2";
